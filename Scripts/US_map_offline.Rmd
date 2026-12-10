@@ -166,7 +166,7 @@ library(ggplot2)
 
 states_df <- ggplot2::map_data("state")
 
-ggplot() +
+p <- ggplot() +
   geom_polygon(data = states_df,
                aes(x = long, y = lat, group = group),
                fill = "#f7f7f7", color = "#bdbdbd", linewidth = 0.3) +
@@ -175,16 +175,47 @@ ggplot() +
                    linewidth = weight),
                color = "gray50", alpha = 0.4) +
   geom_point(data = nodes,
-             aes(x = Longitude, y = Latitude, size = centrality, color = color),
+             aes(x = Longitude, y = Latitude, size = centrality,
+                 color = Longitude),
              alpha = 0.8) +
-  scale_color_identity() +
+  # Region colour scale: same colour logic as the leaflet map
+  # (blue = West Coast, yellowgreen -> orange gradient in between, red = East Coast)
+  scale_color_gradientn(
+    name    = "Region",
+    colours = c("blue", "blue", "yellowgreen", "orange", "red", "red"),
+    values  = rescale(c(-125, -117.01, -117, -82, -81.99, -66)),
+    limits  = c(-125, -66),
+    oob     = squish,
+    breaks  = c(-121, -106, -91, -74),
+    labels  = c("West Coast", "Central", "Midwest", "East Coast"),
+    guide   = guide_colourbar(title.position = "top",
+                              barwidth = unit(14, "lines"),
+                              barheight = unit(0.6, "lines"),
+                              ticks = FALSE, order = 2)
+  ) +
   scale_linewidth(range = c(0.2, 2), guide = "none") +
-  scale_size_continuous(range = c(1, 10), name = "Degree centrality") +
+  scale_size_continuous(
+    range = c(1, 10),
+    name  = "Degree centrality\n(higher centrality = larger node)",
+    guide = guide_legend(title.position = "top", order = 1,
+                         override.aes = list(color = "gray40"))
+  ) +
   coord_map("albers", lat0 = 29.5, lat1 = 45.5,
             xlim = c(-125, -66), ylim = c(24, 50)) +
   theme_void() +
   theme(legend.position = "bottom",
-        panel.background = element_rect(fill = "#e6eef5", color = NA))
+        legend.box = "horizontal",
+        legend.spacing.x = unit(2, "lines"),
+        legend.title = element_text(size = 10, face = "bold"),
+        legend.text = element_text(size = 9),
+        panel.background = element_rect(fill = "#e6eef5", color = NA),
+        plot.background = element_rect(fill = "white", color = NA))
+
+p
+
+# Save the static map (change extension to .pdf or .svg for other formats)
+ggsave("university_network_map_static.png", plot = p,
+       width = 11, height = 6.5, dpi = 300, bg = "white")
 
 ```
 
