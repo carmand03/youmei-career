@@ -1,0 +1,198 @@
+---
+title: "Mapping Educational Networks of U.S.-Educated Chinese (1917)"
+author: "Cécile Armand"
+date: "`r lubridate::today()`"
+tags: [who's who directory, biography, bilingual, network analysis, GIS]
+abstract: |
+  This study employs geographic information system (GIS), implemented through the *leaflet* R package, to visualize US-educated Chinese educational geography, using data from the *Who’s Who of American Returned Students* (Tsinghua, 1917). The base map is drawn from the US state boundaries bundled with the *maps* package, so no tile provider or API key is needed.
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(igraph)
+library(dplyr)
+library(readr)
+library(leaflet)
+library(scales)
+library(htmlwidgets)
+library(htmltools)
+library(maps)
+
+load(file = "us_map.RData")
+```
+
+# Preliminary steps
+
+```{r warning = FALSE, message=FALSE}
+# load packages
+
+library(igraph)
+library(dplyr)
+library(readr)
+library(leaflet)
+library(scales)
+library(htmltools)
+library(maps)      # offline US state boundaries (replaces the online tile layer)
+
+```
+
+```{r warning = FALSE, message=FALSE, eval = FALSE}
+
+# Load data
+
+edges <- edu_us_edges_wght
+coords <- us_coord %>% rename(university = Institution)
+
+```
+
+# Build the map
+
+```{r warning = FALSE, message=FALSE}
+
+# Build graph and compute centrality
+
+g <- graph_from_data_frame(edges, directed = FALSE)
+deg_centrality <- degree(g) / (vcount(g) - 1)
+
+# Create node df with centrality and coords
+
+nodes <- data.frame(university = names(deg_centrality),
+                    centrality = deg_centrality) %>%
+  left_join(coords, by = "university") %>%
+  filter(!is.na(Latitude), !is.na(Longitude))
+
+# Add region-based color
+
+nodes <- nodes %>%
+  mutate(color = case_when(
+    Longitude >= -82 & Longitude <= -66 ~ "red",       # East Coast
+    Longitude >= -125 & Longitude <= -117 ~ "blue",    # West Coast
+    TRUE ~ gradient_n_pal(c("yellowgreen", "orange"))(
+      rescale(Longitude, to = c(0, 1), from = c(-117, -82))
+    )
+  ))
+
+# Join node coords to edge list
+
+edges_geo <- edges %>%
+  left_join(coords, by = c("from" = "university")) %>%
+  rename(lat_from = Latitude, lon_from = Longitude) %>%
+  left_join(coords, by = c("to" = "university")) %>%
+  rename(lat_to = Latitude, lon_to = Longitude) %>%
+  filter(!is.na(lat_from) & !is.na(lat_to))
+
+# Offline base map: US state polygons shipped with the 'maps' package
+# (contiguous 48 states; no internet connection, tile server or API key required)
+
+us_states <- maps::map("state", fill = TRUE, plot = FALSE)
+
+# Create map WITHOUT any tile layer
+
+m <- leaflet(options = leafletOptions(minZoom = 3, maxZoom = 10)) %>%
+  addPolygons(
+    data = us_states,
+    fillColor = "#f7f7f7",
+    fillOpacity = 1,
+    color = "#bdbdbd",     # state borders
+    weight = 0.8,
+    smoothFactor = 0.5
+  ) %>%
+  fitBounds(lng1 = -125, lat1 = 24, lng2 = -66, lat2 = 50) %>%
+  # light-blue background where tiles would normally be (sea / outside the US)
+  htmlwidgets::prependContent(
+    tags$style(".leaflet-container { background: #e6eef5 !important; }")
+  )
+
+# Add edges (as polylines)
+
+for (i in seq_len(nrow(edges_geo))) {
+  m <- m %>% addPolylines(
+    lng = c(edges_geo$lon_from[i], edges_geo$lon_to[i]),
+    lat = c(edges_geo$lat_from[i], edges_geo$lat_to[i]),
+    weight = edges_geo$weight[i] * 0.5,
+    color = "gray",
+    opacity = 0.4
+  )
+}
+
+# Add nodes
+
+m <- m %>%
+  addCircleMarkers(
+    data = nodes,
+    lng = ~Longitude, lat = ~Latitude,
+    radius = ~centrality * 20,
+    color = ~color,
+    fillOpacity = 0.8,
+    popup = ~paste0(university, "<br>Centrality: ", round(centrality, 3))
+  )
+
+m
+```
+
+# Add legend
+
+```{r warning = FALSE, message=FALSE}
+
+# Add manual legend for centrality (size scale)
+m <- m %>% addLegend(
+  position = "bottomleft",
+  colors = "gray",
+  labels = c("Higher centrality → larger node"),
+  title = "Degree Centrality"
+)
+
+m <- m %>% addLegend(
+  position = "bottomright",
+  colors = c("red", "orange", "yellowgreen", "blue"),
+  labels = c("East Coast", "Midwest", "Central", "West Coast"),
+  title = "Region",
+  opacity = 1
+)
+
+m
+
+```
+
+# Static alternative (optional, fully offline, no leaflet)
+
+```{r warning = FALSE, message = FALSE, fig.width = 11, fig.height = 6.5}
+
+# Same map as a static ggplot2 figure (useful for PDF/Word output or print)
+
+library(ggplot2)
+
+states_df <- ggplot2::map_data("state")
+
+ggplot() +
+  geom_polygon(data = states_df,
+               aes(x = long, y = lat, group = group),
+               fill = "#f7f7f7", color = "#bdbdbd", linewidth = 0.3) +
+  geom_segment(data = edges_geo,
+               aes(x = lon_from, y = lat_from, xend = lon_to, yend = lat_to,
+                   linewidth = weight),
+               color = "gray50", alpha = 0.4) +
+  geom_point(data = nodes,
+             aes(x = Longitude, y = Latitude, size = centrality, color = color),
+             alpha = 0.8) +
+  scale_color_identity() +
+  scale_linewidth(range = c(0.2, 2), guide = "none") +
+  scale_size_continuous(range = c(1, 10), name = "Degree centrality") +
+  coord_map("albers", lat0 = 29.5, lat1 = 45.5,
+            xlim = c(-125, -66), ylim = c(24, 50)) +
+  theme_void() +
+  theme(legend.position = "bottom",
+        panel.background = element_rect(fill = "#e6eef5", color = NA))
+
+```
+
+```{r warning=TRUE, message=FALSE}
+
+# save the widgets (optional) -- the saved HTML works offline as well
+
+# library(htmlwidgets)
+# htmlwidgets::saveWidget(m, "university_network_map.html", selfcontained = TRUE)
+
+```
